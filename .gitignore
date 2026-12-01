@@ -1,0 +1,10 @@
+# Separate project with its own repository
+monthly_management/
+
+# Local Claude Code settings
+.claude/
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini

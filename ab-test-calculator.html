@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>AUX A/B Test Calculator</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<style>
+/* Layout: activity (test) blocks stacked vertically, each with test/site/KPI + group rows → report-style summary (copyable as image) → per-activity verdict cards (Winner first). */
+:root{
+  --bg:#f5f6f8; --surface:#ffffff; --fg:#1b1f26; --muted:#5d6572; --line:#d9dde3;
+  --accent:#1f5fbf; --accent-soft:#e6eefb;
+  --good:#1e7f4c; --good-soft:#e3f3ea; --bad:#c2411f; --bad-soft:#fbe9e3; --warn:#9a6b00; --warn-soft:#fdf3d6; --neutral-soft:#eceef1;
+  --font-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#14171c; --surface:#1d2128; --fg:#e8eaee; --muted:#9aa3b0; --line:#343a44;
+  --accent:#6ea0ec; --accent-soft:#1d2a40;
+  --good:#5fc48a; --good-soft:#163122; --bad:#f08a6a; --bad-soft:#3b1f17; --warn:#e4b94a; --warn-soft:#3a2f12; --neutral-soft:#262b33;
+  color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#14171c; --surface:#1d2128; --fg:#e8eaee; --muted:#9aa3b0; --line:#343a44;
+  --accent:#6ea0ec; --accent-soft:#1d2a40;
+  --good:#5fc48a; --good-soft:#163122; --bad:#f08a6a; --bad-soft:#3b1f17; --warn:#e4b94a; --warn-soft:#3a2f12; --neutral-soft:#262b33;
+  color-scheme:dark }
+
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:15px;line-height:1.55;
+  padding-block:28px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1000px;margin:0 auto;display:grid;gap:20px}
+.titlebar{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+header h1{font-size:1.5rem;font-weight:600;margin:0 0 4px;letter-spacing:-.01em;text-wrap:balance}
+.version{font:.72rem var(--font-mono);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 9px;margin-top:6px;white-space:nowrap}
+header p{margin:0;color:var(--muted);font-size:.92rem}
+.official{margin-top:12px;padding:12px 14px;border:1px solid var(--accent);border-left-width:4px;border-radius:8px;background:var(--accent-soft);font-size:.92rem;line-height:1.5}
+.official strong{font-weight:600}
+#summaryPanel{scroll-margin-top:calc(16px + env(safe-area-inset-top, 0px));position:relative}
+
+/* "press Calculate" guidance */
+.btn.primary.attention{box-shadow:0 0 0 3px var(--warn-soft),0 0 0 4px var(--warn)}
+@media (prefers-reduced-motion:no-preference){
+  .btn.primary.attention{animation:nudge 1.6s ease-in-out infinite}
+  @keyframes nudge{0%,100%{box-shadow:0 0 0 3px var(--warn-soft),0 0 0 4px var(--warn)}50%{box-shadow:0 0 0 6px var(--warn-soft),0 0 0 7px var(--warn)}}
+}
+.stale-bar{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--surface);border-top:2px solid var(--warn);box-shadow:0 -6px 20px rgba(0,0,0,.08);
+  padding-top:10px;padding-bottom:calc(10px + env(safe-area-inset-bottom, 0px));padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.stale-inner{max-width:1000px;margin:0 auto;display:flex;align-items:center;gap:12px;font-size:.9rem;flex-wrap:wrap}
+.stale-inner #staleMsg{flex:1;min-width:0}
+.stale-dot{width:10px;height:10px;border-radius:50%;background:var(--warn);flex:none}
+body.has-bar{padding-bottom:calc(90px + env(safe-area-inset-bottom, 0px))}
+#summaryPanel.stale .report{opacity:.35;filter:grayscale(1);pointer-events:none}
+#summaryPanel.stale::after{content:"Outdated: inputs changed. Press Calculate to update.";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  background:var(--warn-soft);color:var(--warn);border:1px solid var(--warn);border-radius:8px;padding:10px 16px;font-weight:600;font-size:.9rem;text-align:center;max-width:calc(100% - 32px)}
+.copyright{text-align:center;font-size:.78rem;color:var(--muted);padding-top:4px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.chip{font-size:.78rem;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--muted);font-family:var(--font-mono)}
+
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:20px;min-width:0}
+.panel h2{font-size:.8rem;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 14px}
+.panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.panel-head h2{margin:0}
+
+/* activity blocks */
+.blocks{display:grid;gap:14px}
+.block{border:1px solid var(--line);border-radius:10px;padding:16px;background:var(--bg)}
+.block-head{display:grid;grid-template-columns:auto minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) auto;gap:10px;align-items:end;margin-bottom:12px}
+.block-head .idx{font:500 .78rem var(--font-mono);color:var(--muted);letter-spacing:.05em;padding-bottom:10px}
+.block-head label{display:grid;gap:3px;font-size:.76rem;color:var(--muted);min-width:0}
+.block-head .del{margin-bottom:1px}
+@media (max-width:720px){.block-head{grid-template-columns:1fr 1fr}.block-head .idx{grid-column:1}.block-head .del{grid-column:2;justify-self:end}.block-head label{grid-column:1 / -1}}
+.rows{display:grid;gap:8px}
+.row{display:grid;grid-template-columns:170px minmax(0,1fr) minmax(0,1fr) 80px 32px;gap:10px;align-items:center}
+.row.head{font-size:.76rem;color:var(--muted);letter-spacing:.02em}
+.row .name{display:flex;align-items:center;gap:8px;min-width:0}
+.dot{width:10px;height:10px;border-radius:2px;background:var(--muted);flex:none}
+.dot.v{background:var(--accent)}
+.row .cr{font-family:var(--font-mono);font-size:.82rem;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+input[type=number],input[type=text]{width:100%;font:500 .95rem var(--font-mono);font-variant-numeric:tabular-nums;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--fg)}
+input[type=text]{font-family:var(--font-body);font-weight:600}
+input:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
+input.bad{border-color:var(--bad)}
+input.draft{color:var(--muted);font-weight:500}
+.del{width:32px;height:32px;border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--muted);cursor:pointer;font-size:1rem;line-height:1;flex:none}
+.del:hover{color:var(--bad);border-color:var(--bad)}
+.del:disabled{opacity:.3;cursor:default}
+.del.text{width:auto;padding:0 10px;font:500 .8rem var(--font-body)}
+.block .actions{margin-top:10px}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.btn{padding:9px 16px;border-radius:7px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:500 .9rem var(--font-body);cursor:pointer}
+.btn.small{padding:6px 12px;font-size:.82rem}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn:hover{filter:brightness(1.05)}
+.btn:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+.btn:disabled{opacity:.5;cursor:default}
+.error{color:var(--bad);font-size:.85rem;margin-top:10px;min-height:1.3em}
+@media (max-width:640px){
+  .row{grid-template-columns:1fr 1fr;grid-template-areas:"name name" "u c" "cr del"}
+  .row.head{display:none}
+  .row .name{grid-area:name}.row .u{grid-area:u}.row .c{grid-area:c}.row .cr{grid-area:cr;text-align:left}.row .del{grid-area:del;justify-self:end}
+  .rows{gap:16px}
+}
+
+/* report (summary) — always rendered light so the copied image is email-safe */
+.scroll{overflow-x:auto}
+.report{--rbg:#ffffff;--rfg:#1b1f26;--rmuted:#5d6572;--rline:#d9dde3;--rgood:#1e7f4c;--rgood-soft:#e3f3ea;--rbad:#c2411f;--rbad-soft:#fbe9e3;--rwarn:#9a6b00;--rwarn-soft:#fdf3d6;--rneutral:#eceef1;
+  background:var(--rbg);color:var(--rfg);border:1px solid var(--rline);border-radius:8px;padding:16px 18px;width:100%;font-family:var(--font-body)}
+.report .rhead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:10px;border-bottom:2px solid var(--rfg);padding-bottom:8px;flex-wrap:wrap}
+.report .rhead h3{margin:0;font-size:1.05rem;font-weight:600}
+.report .rhead .meta{font:.72rem var(--font-mono);color:var(--rmuted)}
+table.summary{width:100%;border-collapse:collapse;font-size:.82rem;table-layout:auto}
+table.summary th,table.summary td{padding:6px 6px;border-bottom:1px solid var(--rline);text-align:left;vertical-align:middle}
+table.summary th{font-size:.68rem;color:var(--rmuted);font-weight:500;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
+table.summary td.num{font-family:var(--font-mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+table.summary th.num{text-align:right}
+table.summary td.num.pos{color:var(--rgood)}table.summary td.num.neg{color:var(--rbad)}
+table.summary tr.act td{background:var(--rneutral);font-weight:600;padding:7px 8px;border-top:2px solid var(--rline)}
+table.summary tr.act td span{font-weight:400;color:var(--rmuted);font-size:.78rem}
+table.summary td.dim{color:var(--rmuted);font-size:.78rem}
+table.summary td.verdict{white-space:nowrap}
+.status{display:inline-block;font:500 .72rem var(--font-mono);letter-spacing:.02em;padding:2px 8px;border-radius:999px;border:1px solid var(--rline);color:var(--rmuted);background:var(--rneutral)}
+.status.winner{background:var(--rgood-soft);border-color:var(--rgood);color:var(--rgood)}
+.status.hold{background:var(--rwarn-soft);border-color:var(--rwarn);color:var(--rwarn)}
+.status.nodata{background:var(--rbad-soft);border-color:var(--rbad);color:var(--rbad)}
+.report .rfoot{font:.72rem var(--font-mono);color:var(--rmuted);margin-top:10px;line-height:1.5}
+.copy-note{font-size:.82rem;color:var(--muted);min-height:1.3em;margin-top:8px}
+.copy-note.ok{color:var(--good)}
+.copy-note.err{color:var(--bad)}
+#fallback{margin-top:10px}
+#fallback img{max-width:100%;border:1px solid var(--line);border-radius:6px}
+
+/* verdict cards */
+.activity{margin-top:22px}
+.activity:first-of-type{margin-top:0}
+.activity h3{font-size:1rem;font-weight:600;margin:0 0 10px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.activity h3 small{font:400 .8rem var(--font-mono);color:var(--muted)}
+.results{display:grid;gap:12px}
+.card{border:1px solid var(--line);border-radius:10px;padding:16px 18px;background:var(--neutral-soft);display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px 24px;align-items:center}
+.card.winner{background:var(--good-soft);border-color:var(--good)}
+.card.hold{background:var(--warn-soft);border-color:var(--warn)}
+.card.nodata{background:var(--bad-soft);border-color:var(--bad)}
+.card .who{min-width:0}
+.card .tag{font:500 .72rem var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.card .headline{font-size:1.1rem;font-weight:600;line-height:1.3}
+.card .why{font-size:.85rem;color:var(--muted);margin-top:4px}
+.card .why b{font-family:var(--font-mono);font-weight:500;color:var(--fg)}
+.metric{text-align:right}
+.metric .k{font-size:.74rem;color:var(--muted)}
+.metric .v{font:500 1.5rem var(--font-mono);font-variant-numeric:tabular-nums;line-height:1.15}
+.metric .v.pos{color:var(--good)}.metric .v.neg{color:var(--bad)}
+.metric .s{font:.74rem var(--font-mono);color:var(--muted)}
+.checks{grid-column:1 / -1;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px}
+.chk{font:.76rem var(--font-mono);padding:3px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:var(--surface)}
+.chk.ok{border-color:var(--good);color:var(--good)}
+.chk.part{border-color:var(--warn);color:var(--warn)}
+.chk.fail{border-color:var(--bad);color:var(--bad)}
+@media (max-width:640px){
+  .card{grid-template-columns:1fr 1fr}
+  .card .who{grid-column:1 / -1}
+  .metric{text-align:left}
+}
+.method{font-size:.82rem;color:var(--muted);margin-top:14px;line-height:1.6}
+.method code{font-family:var(--font-mono);font-size:.78rem;background:var(--bg);padding:1px 5px;border-radius:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="titlebar">
+      <h1>AUX A/B Test Calculator</h1>
+      <div class="version" id="version">v1.0 · Updated 2026-12-01</div>
+    </div>
+    <p>For each activity (test), enter the test name, site, KPI (e.g. Cart CVR), and the visitors/visits and KPI events for every group. Add another activity block to repeat the input for a different test. Each variation is compared with its control and judged by the Suwon Office criteria.</p>
+    <div class="official"><strong>Official Winner recognition:</strong> Suwon Office recognizes a result that meets all of the criteria below as the <strong>official Winner</strong> of the test. Results that fall short (Indecisive, No Winner, Insufficient Data) are not recognized as a Winner.</div>
+    <div class="chips"><span class="chip">Suwon Office criteria</span><span class="chip">Events &gt; 100 (both groups)</span><span class="chip">|Uplift| &gt; 3%</span><span class="chip">Confidence ≥ 90% Indecisive · ≥ 95% Winner</span><span class="chip">two-sided</span></div>
+  </header>
+
+  <section class="panel" aria-label="Input">
+    <h2>Input</h2>
+    <form id="form" novalidate>
+      <div class="blocks" id="blocks"></div>
+      <div class="actions">
+        <button type="button" class="btn" id="addAct">+ Add activity (test)</button>
+        <button type="submit" class="btn primary" id="calc">Calculate</button>
+      </div>
+      <div class="error" id="err" role="alert"></div>
+    </form>
+  </section>
+
+  <section class="panel" aria-label="Summary" id="summaryPanel" hidden>
+    <div class="panel-head">
+      <h2>Summary</h2>
+      <div class="actions" style="margin:0">
+        <button type="button" class="btn small" id="copyImg">Copy summary as image</button>
+        <button type="button" class="btn small" id="dlImg">Download PNG</button>
+      </div>
+    </div>
+    <div class="scroll"><div class="report" id="report">
+      <div class="rhead"><h3>AUX A/B Test Result</h3><div class="meta" id="reportMeta"></div></div>
+      <table class="summary" id="summary"></table>
+      <div class="rfoot">Suwon Office criteria: events &gt; 100 in both groups · |Uplift| &gt; 3% · confidence ≥ 95% → Winner, ≥ 90% → Indecisive. Confidence = (1 − two-sided p-value) × 100%, two-proportion z-test. Only results meeting all criteria are recognized as an official Winner by Suwon Office.<br>© 2026 CHQ Analytics UX · <span id="reportVersion"></span></div>
+    </div></div>
+    <div class="copy-note" id="copyNote"></div>
+    <div id="fallback" hidden></div>
+  </section>
+
+  <div class="stale-bar" id="staleBar" role="status" hidden>
+    <div class="stale-inner">
+      <span class="stale-dot" aria-hidden="true"></span>
+      <span id="staleMsg">Inputs changed. Press Calculate to update the summary.</span>
+      <button type="button" class="btn primary" id="barCalc">Calculate</button>
+    </div>
+  </div>
+
+  <footer class="copyright">© 2026 CHQ Analytics UX. All rights reserved.</footer>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  // ===== Suwon Office decision criteria (edit here if an entity uses different thresholds) =====
+  var RULES = {
+    minEvents: 100,        // events in each group must EXCEED this
+    minAbsUplift: 0.03,    // |uplift| must EXCEED this (3%)
+    holdConfidence: 0.90,  // confidence >= 90% → Indecisive
+    winConfidence: 0.95    // confidence >= 95% → Winner
+  };
+
+  // Standard normal CDF (Hart 1968 / West 2005), double precision.
+  function normCdf(x){
+    var z = Math.abs(x), c;
+    if (z > 37) { c = 0; }
+    else {
+      var e = Math.exp(-z*z/2);
+      if (z < 7.07106781186547) {
+        var b = 3.52624965998911e-02*z + 0.700383064443688;
+        b = b*z + 6.37396220353165; b = b*z + 33.912866078383; b = b*z + 112.079291497871;
+        b = b*z + 221.213596169931; b = b*z + 220.206867912376;
+        var a = 8.83883476483184e-02*z + 1.75566716318264;
+        a = a*z + 16.064177579207; a = a*z + 86.7807322029461; a = a*z + 296.564248779674;
+        a = a*z + 637.333633378831; a = a*z + 793.826512519948; a = a*z + 440.413735824752;
+        c = e*b/a;
+      } else {
+        var d = z + 0.65; d = z + 4/d; d = z + 3/d; d = z + 2/d; d = z + 1/d;
+        c = e/(d*2.506628274631);
+      }
+    }
+    return x > 0 ? 1 - c : c;
+  }
+  function perc(n, d){ return (n*100).toFixed(d == null ? 2 : d) + '%'; }
+  function esc(s){ return String(s).replace(/[&<>"]/g, function(ch){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]; }); }
+
+  // Statistics: identical to abtestguide.com/calc (two-sided).
+  function stats(usersA, convA, usersV, convV){
+    var crA = convA/usersA, crV = convV/usersV;
+    var uplift = (crV - crA)/crA;
+    var seA = Math.sqrt(crA*(1-crA)/usersA), seV = Math.sqrt(crV*(1-crV)/usersV);
+    var z = (crV - crA)/Math.sqrt(seA*seA + seV*seV);
+    var pRaw = 1 - normCdf(z);
+    var p = (pRaw > 0.5 ? 1 - pRaw : pRaw) * 2;
+    return { crA:crA, crV:crV, uplift:uplift, z:z, p:p, confidence:1 - p };
+  }
+  // Decision by Suwon Office rules.
+  function decide(s, convA, convV){
+    var r1 = convA > RULES.minEvents && convV > RULES.minEvents;
+    var r2 = Math.abs(s.uplift) > RULES.minAbsUplift;
+    var level = s.confidence >= RULES.winConfidence ? 'win' : s.confidence >= RULES.holdConfidence ? 'hold' : 'none';
+    var status = !r1 ? 'nodata' : (r2 && level === 'win') ? 'winner' : (r2 && level === 'hold') ? 'hold' : 'fail';
+    return { status:status, r1:r1, r2:r2, level:level, better: s.uplift > 0 ? 'V' : 'A' };
+  }
+  window.abtest = { stats:stats, decide:decide, RULES:RULES };
+
+  var ORDER = { winner:0, hold:1, fail:2, nodata:3, pending:4 };
+
+  // Verdict label shown in the summary and cards.
+  function verdictLabel(r){
+    if (r.status === 'pending') return 'Pending input';
+    if (r.status === 'nodata') return 'Insufficient Data';
+    var lead = r.d.better === 'V' ? r.name : r.ctrlName;
+    if (r.status === 'winner') return 'Winner: ' + lead;
+    if (r.status === 'hold') return 'Winner: ' + lead + ' - Indecisive';
+    return 'No Winner';
+  }
+
+  // ===== model: activities[{ name, nameCustom, site, kpi, kpiCustom, groups:[{name, users, conv}] }]  (first group = control) =====
+  // name/kpi of Activity 2+ are drafted from Activity 1 until the user edits them (xxxCustom = true).
+  var model = { activities: [
+    { name:'Main banner test', nameCustom:true, site:'KR', kpi:'Cart CVR', kpiCustom:true, groups:[
+      { name:'A (Control)', users:'80000', conv:'4000' },
+      { name:'B', users:'80000', conv:'4150' },
+      { name:'C', users:'80000', conv:'4030' } ] },
+    { name:'', nameCustom:false, site:'US', kpi:'', kpiCustom:false, groups:[
+      { name:'A (Control)', users:'52000', conv:'1040' },
+      { name:'B', users:'51500', conv:'1150' } ] }
+  ] };
+  function letter(i){ return String.fromCharCode(65 + i); }
+  var DRAFT = { name:'nameCustom', kpi:'kpiCustom' };
+  function effective(field, j){ var a = model.activities[j]; return (j > 0 && !a[DRAFT[field]]) ? model.activities[0][field] : a[field]; }
+  function effectiveKpi(j){ return effective('kpi', j); }
+
+  var $ = function(id){ return document.getElementById(id); };
+  var blocksEl = $('blocks');
+
+  // Build all activity blocks from the model (only on structural change).
+  function build(){
+    var html = '';
+    model.activities.forEach(function(act, j){
+      var draftName = j > 0 && !act.nameCustom, draftKpi = j > 0 && !act.kpiCustom;
+      html += '<div class="block" id="blk' + j + '">' +
+        '<div class="block-head"><span class="idx">ACTIVITY ' + (j+1) + '</span>' +
+        '<label>Activity / test name' + (draftName ? ' <span style="font-weight:400">(draft from Activity 1)</span>' : '') + '<input type="text" id="act' + j + '" class="' + (draftName ? 'draft' : '') + '" value="' + esc(effective('name', j)) + '" placeholder="e.g. Main banner test"></label>' +
+        '<label>Site<input type="text" id="site' + j + '" value="' + esc(act.site) + '" placeholder="e.g. KR / US / Global"></label>' +
+        '<label>KPI' + (draftKpi ? ' <span style="font-weight:400">(draft from Activity 1)</span>' : '') + '<input type="text" id="kpi' + j + '" class="' + (draftKpi ? 'draft' : '') + '" value="' + esc(effective('kpi', j)) + '" placeholder="e.g. Cart CVR"></label>' +
+        '<button type="button" class="del text" id="delAct' + j + '"' + (model.activities.length <= 1 ? ' disabled' : '') + '>Remove activity</button></div>' +
+        '<div class="rows"><div class="row head"><span>Group name (editable)</span><span>Visitors/Visits</span><span>Events</span><span style="text-align:right">CR</span><span></span></div>';
+      act.groups.forEach(function(g, i){
+        var k = j + '_' + i;
+        html += '<div class="row"><div class="name"><span class="dot' + (i ? ' v' : '') + '"></span><input type="text" id="g' + k + '" value="' + esc(g.name) + '" placeholder="' + (i ? letter(i) : 'A (Control)') + '" aria-label="Group name"></div>' +
+          '<div class="u"><input type="number" id="u' + k + '" min="1" step="1" inputmode="numeric" value="' + esc(g.users) + '" placeholder="Visitors/Visits" aria-label="Visitors/Visits"></div>' +
+          '<div class="c"><input type="number" id="c' + k + '" min="0" step="1" inputmode="numeric" value="' + esc(g.conv) + '" placeholder="Events" aria-label="Events"></div>' +
+          '<div class="cr" id="cr' + k + '">—</div>' +
+          '<button type="button" class="del" id="delG' + k + '" title="Remove" aria-label="Remove this variation"' + (i === 0 ? ' disabled' : '') + '>×</button></div>';
+      });
+      html += '</div><div class="actions"><button type="button" class="btn small" id="addG' + j + '">+ Add variation</button></div></div>';
+    });
+    blocksEl.innerHTML = html;
+
+    // wire inputs → model
+    model.activities.forEach(function(act, j){
+      // drafted fields: Activity 1 propagates to un-edited activities; editing elsewhere detaches that field
+      [['name','act'],['kpi','kpi']].forEach(function(f){
+        var field = f[0], idp = f[1], flag = DRAFT[field];
+        $(idp + j).addEventListener('input', function(){
+          act[field] = this.value;
+          if (j === 0){
+            model.activities.forEach(function(o, m){ if (m > 0 && !o[flag]){ $(idp + m).value = act[field]; } });
+          } else if (!act[flag]){
+            act[flag] = true; this.classList.remove('draft');
+            var lbl = this.parentNode.querySelector('span'); if (lbl) lbl.remove();
+          }
+          run();
+        });
+      });
+      $('site' + j).addEventListener('input', function(){ act.site = this.value; run(); });
+      $('delAct' + j).addEventListener('click', function(){
+        // keep what each remaining activity was showing (drafts resolve against the old Activity 1)
+        var shownName = model.activities.map(function(o, m){ return effective('name', m); });
+        var shownKpi = model.activities.map(function(o, m){ return effective('kpi', m); });
+        model.activities.splice(j, 1); shownName.splice(j, 1); shownKpi.splice(j, 1);
+        if (j === 0 && model.activities.length){
+          var f0 = model.activities[0];
+          f0.name = shownName[0]; f0.nameCustom = true; f0.kpi = shownKpi[0]; f0.kpiCustom = true;
+        }
+        build(); run();
+      });
+      $('addG' + j).addEventListener('click', function(){
+        act.groups.push({ name:letter(act.groups.length), users:'', conv:'' });
+        build(); $('u' + j + '_' + (act.groups.length - 1)).focus(); run();
+      });
+      act.groups.forEach(function(g, i){
+        var k = j + '_' + i;
+        $('g' + k).addEventListener('input', function(){ g.name = this.value; run(); });
+        $('u' + k).addEventListener('input', function(){ g.users = this.value; run(); });
+        $('c' + k).addEventListener('input', function(){ g.conv = this.value; run(); });
+        $('delG' + k).addEventListener('click', function(){ act.groups.splice(i, 1); build(); run(); });
+      });
+    });
+  }
+  // Parse + validate one activity
+  function parseActivity(act, j){
+    var err = null;
+    var groups = act.groups.map(function(g, i){
+      var k = j + '_' + i;
+      var name = g.name.trim() || (i ? letter(i) : 'A (Control)');
+      var u = String(g.users).trim(), c = String(g.conv).trim();
+      var users = parseInt(u, 10), conv = parseInt(c, 10);
+      var bad = false;
+      if (u === '' || c === '' || !isFinite(Number(u)) || !isFinite(Number(c))) { bad = true; err = err || 'Fill every field with a number (no commas).'; }
+      else if (users <= 0) { bad = true; err = err || name + ': visitors/visits must be at least 1.'; }
+      else if (conv < 0 || conv > users) { bad = true; err = err || name + ': events must be between 0 and the number of visitors/visits.'; }
+      else if (conv === 0 || conv === users) { bad = true; err = err || name + ': a conversion rate of 0% or 100% cannot be tested.'; }
+      $('u' + k).classList.toggle('bad', bad && u !== '' && users <= 0);
+      $('c' + k).classList.toggle('bad', bad && c !== '' && u !== '' && users > 0);
+      $('cr' + k).textContent = bad ? '—' : perc(conv/users);
+      return { name:name, users:users, conv:conv, bad:bad };
+    });
+    return { name: (effective('name', j) || '').trim() || ('Activity ' + (j+1)), site: act.site.trim(), kpi: (effective('kpi', j) || '').trim() || 'KPI', groups:groups, error:err };
+  }
+
+  function evaluate(ctrl, v){
+    if (ctrl.bad || v.bad) return { status:'pending', name:v.name, ctrlName:ctrl.name };
+    var s = stats(ctrl.users, ctrl.conv, v.users, v.conv);
+    var d = decide(s, ctrl.conv, v.conv);
+    return { status:d.status, name:v.name, s:s, d:d, convA:ctrl.conv, convV:v.conv, usersA:ctrl.users, usersV:v.users, ctrlName:ctrl.name };
+  }
+
+
+  function fmtDate(d){ return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+
+  // ===== state: dirty = inputs changed since the last Calculate =====
+  var dirty = false, calculated = false;
+
+  // Live on every edit: refresh per-row CR and red borders only, then flag the summary as outdated.
+  function run(markDirty){
+    model.activities.forEach(function(act, j){ parseActivity(act, j); });
+    $('err').textContent = '';
+    if (markDirty !== false){ dirty = true; updateStale(); }
+  }
+
+  function updateStale(){
+    var stale = dirty;
+    $('staleBar').hidden = !stale;
+    document.body.classList.toggle('has-bar', stale);
+    $('calc').classList.toggle('attention', stale);
+    var panel = $('summaryPanel');
+    panel.classList.toggle('stale', stale && calculated);
+    $('copyImg').disabled = $('dlImg').disabled = stale && calculated;
+    $('staleMsg').textContent = calculated
+      ? 'Inputs changed. Press Calculate to update the summary.'
+      : 'Press Calculate to see the summary.';
+  }
+
+  function firstInvalidInput(){
+    var inputs = blocksEl.querySelectorAll('input[type=number]');
+    for (var i = 0; i < inputs.length; i++){ if (inputs[i].value.trim() === '' || inputs[i].classList.contains('bad')) return inputs[i]; }
+    return null;
+  }
+
+  // Calculate: validate everything; show + scroll to the summary only when every field is valid.
+  function calculate(){
+    var err = null;
+    var sumHtml = '<thead><tr><th>Group</th><th class="num">Visitors/Visits</th><th class="num">Events</th><th class="num">CR</th><th class="num">Uplift</th><th class="num">Confidence</th><th>Verdict</th></tr></thead><tbody>';
+    model.activities.forEach(function(act, j){
+      var p = parseActivity(act, j);
+      err = err || (p.error ? p.name + ' · ' + p.error : null);
+      var ctrl = p.groups[0], vars = p.groups.slice(1);
+      // activity header row + control row
+      sumHtml += '<tr class="act"><td colspan="7">' + esc(p.name) + ' <span>· ' + (p.site ? esc(p.site) + ' · ' : '') + 'KPI: ' + esc(p.kpi) + '</span></td></tr>';
+      sumHtml += '<tr><td>' + esc(ctrl.name) + (/control/i.test(ctrl.name) ? '' : ' <span class="dim">(control)</span>') + '</td>' +
+        '<td class="num">' + (ctrl.bad ? '—' : ctrl.users.toLocaleString()) + '</td><td class="num">' + (ctrl.bad ? '—' : ctrl.conv.toLocaleString()) + '</td><td class="num">' + (ctrl.bad ? '—' : perc(ctrl.conv/ctrl.users)) + '</td><td class="num dim">baseline</td><td class="num dim"></td><td class="dim">—</td></tr>';
+      if (!vars.length){
+        sumHtml += '<tr><td colspan="7" class="dim">Add a variation to this activity.</td></tr>';
+        return;
+      }
+      var rows = vars.map(function(v, i){ var r = evaluate(ctrl, v); r.i = i; return r; });
+      rows.sort(function(a, b){ return (ORDER[a.status] - ORDER[b.status]) || (a.i - b.i); });
+      rows.forEach(function(r){
+        sumHtml += '<tr><td>' + esc(r.name) + '</td>' +
+          (r.s ? '<td class="num">' + r.usersV.toLocaleString() + '</td><td class="num">' + r.convV.toLocaleString() + '</td><td class="num">' + perc(r.s.crV) + '</td>' +
+                 '<td class="num ' + ((r.status === 'winner' || r.status === 'hold') ? (r.s.uplift > 0 ? 'pos' : 'neg') : '') + '">' + (r.s.uplift > 0 ? '+' : '') + perc(r.s.uplift) + '</td><td class="num">' + perc(r.s.confidence) + '</td>'
+               : '<td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td>') +
+          '<td class="verdict"><span class="status ' + r.status + '">' + esc(verdictLabel(r)) + '</span></td></tr>';
+      });
+    });
+    var panel = $('summaryPanel');
+    if (err){
+      // incomplete or invalid input: no summary
+      $('err').textContent = err;
+      panel.hidden = true; calculated = false;
+      dirty = true; updateStale();
+      var bad = firstInvalidInput(); if (bad) bad.focus();
+      return;
+    }
+    $('err').textContent = '';
+    $('summary').innerHTML = sumHtml + '</tbody>';
+    $('reportMeta').textContent = 'Generated ' + fmtDate(new Date()) + ' · two-sided · AUX A/B Test Calculator';
+    $('reportVersion').textContent = $('version').textContent;
+    setNote('');
+    fallback.hidden = true;
+    calculated = true; dirty = false; updateStale();
+    panel.hidden = false;
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    panel.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  }
+
+  // ===== copy summary as image =====
+  var note = $('copyNote'), fallback = $('fallback');
+  function setNote(msg, cls){ note.textContent = msg; note.className = 'copy-note ' + (cls || ''); }
+  function renderReport(){
+    if (typeof html2canvas !== 'function') return Promise.reject(new Error('Image library did not load. Check the network and reload.'));
+    return html2canvas($('report'), { backgroundColor:'#ffffff', scale:2, useCORS:true, logging:false });
+  }
+  $('copyImg').addEventListener('click', function(){
+    var btn = this; btn.disabled = true; fallback.hidden = true; setNote('Rendering…');
+    renderReport().then(function(canvas){
+      return new Promise(function(res, rej){ canvas.toBlob(function(b){ b ? res(b) : rej(new Error('Could not render image.')); }, 'image/png'); });
+    }).then(function(blob){
+      if (navigator.clipboard && window.ClipboardItem){
+        return navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).then(function(){ setNote('Copied. Paste it into your email (Ctrl+V / Cmd+V).', 'ok'); });
+      }
+      throw new Error('Clipboard image copy is not supported in this browser.');
+    }).catch(function(e){
+      // fallback: show the image so it can be right-clicked and copied
+      renderReport().then(function(canvas){
+        fallback.innerHTML = '<img alt="Summary image" src="' + canvas.toDataURL('image/png') + '">';
+        fallback.hidden = false;
+        setNote((e && e.message ? e.message + ' ' : '') + 'Right-click the image below and choose "Copy image".', 'err');
+      }).catch(function(e2){ setNote(e2.message, 'err'); });
+    }).finally(function(){ btn.disabled = false; });
+  });
+  $('dlImg').addEventListener('click', function(){
+    var btn = this; btn.disabled = true; setNote('Rendering…');
+    renderReport().then(function(canvas){
+      var a = document.createElement('a');
+      a.download = 'aux-ab-test-result-' + fmtDate(new Date()) + '.png';
+      a.href = canvas.toDataURL('image/png');
+      document.body.appendChild(a); a.click(); a.remove();
+      setNote('PNG downloaded.', 'ok');
+    }).catch(function(e){ setNote(e.message, 'err'); }).finally(function(){ btn.disabled = false; });
+  });
+
+  $('form').addEventListener('submit', function(e){ e.preventDefault(); calculate(); });
+  $('barCalc').addEventListener('click', calculate);
+  $('addAct').addEventListener('click', function(){
+    // a new activity is a different test: start with an empty control + one variation; name and KPI drafted from Activity 1
+    model.activities.push({ name:'', nameCustom:false, site:'', kpi:'', kpiCustom:false, groups:[{ name:'A (Control)', users:'', conv:'' }, { name:'B', users:'', conv:'' }] });
+    build(); $('act' + (model.activities.length - 1)).focus(); run();
+  });
+
+  build();
+  run(false);
+})();
+</script>
+</body>
+</html>
